@@ -1,0 +1,743 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>DriveEasy | {{ request.endpoint|title }}</title>
+    <link
+      rel="stylesheet"
+      href="{{ url_for('static', filename='style.css') }}"
+    />
+    {% if request.endpoint == 'login' %}
+    <style>
+      #loginForm {min-width:0;grid-template-columns:minmax(0,1fr);gap:16px}
+      #loginForm h2 {font-size:28px;margin:0;line-height:1.2}
+      #loginForm input {width:100%;min-width:0;margin-top:6px;transition:border-color .15s,box-shadow .15s}
+      #loginForm input:focus {outline:2px solid transparent;border-color:#08796e;box-shadow:0 0 0 3px #0d948833}
+      #loginForm input::placeholder {color:#657587;font-size:14px}
+      .password-box {position:relative}
+      #loginPassword {padding-right:70px}
+      #togglePassword {position:absolute;right:5px;bottom:4px;height:37px;padding:0 10px;background:transparent;color:#076966;font-size:14px}
+      #togglePassword:hover {background:#e4f4f1}
+      #loginButton:disabled {cursor:wait;opacity:.75}
+      .login-help {font-size:13px;color:#536477}
+      .login-error {border-left:4px solid #bd3726;border-radius:6px;background:#fff1ee;color:#942a1d;padding:10px 12px;font-size:14px}
+      @media(max-width:850px) {
+        section.login {grid-template-columns:minmax(0,1fr);max-width:440px;margin:5vh auto}
+        .login .hero {display:none}
+        #loginForm {padding:clamp(18px,6vw,36px)}
+        #loginForm input {font-size:16px}
+      }
+    </style>
+    {% endif %}
+    <style>
+      .legend .key-1 { background: #08796e; }
+      .legend .key-2 { background: #466bc4; }
+      .legend .key-3 { background: #e99232; }
+    </style>
+  </head>
+  <body>
+    {% macro token() %}<input
+      type="hidden"
+      name="token"
+      value="{{ session.token }}"
+    />{% endmacro %} {% macro finder(hint) %}
+    <form class="search">
+      <input
+        type="search"
+        name="search"
+        value="{{ search }}"
+        placeholder="{{ hint }}"
+        aria-label="{{ hint }}"
+      />
+      <button>Search</button>
+      {% if search %}<a href="{{ request.path }}">Clear</a>{% endif %}
+    </form>
+    {% endmacro %} {% if request.endpoint != 'login' %}
+    <header>
+      <button class="menu-btn" popovertarget="sidebar">☰</button>
+      <a class="logo" href="/">Drive<span>Easy</span></a>
+      <nav id="sidebar" popover>
+        <div class="sidebar-title">
+          Menu
+
+          <button class="close-btn" popovertarget="sidebar">&times;</button>
+        </div>
+        {% for page in
+        ['dashboard','cars','customers','rentals','history','payments'] + (['categories','staff'] if g.admin else []) + ['password']
+        %}
+        <a
+          class="{{ 'selected' if request.endpoint == page }}"
+          href="{{ url_for(page) }}"
+          >{{ 'Change password' if page=='password' else page|title }}</a
+        >
+        {% endfor %}
+      </nav>
+      <form method="post" action="/logout">
+        {{ token() }}{{ session.name }} ({{ 'Admin' if g.admin else 'Employee' }}) · <button class="exit">Log out</button>
+      </form>
+    </header>
+    {% endif %}
+    {% macro manage(kind,c) %}
+      {% set car = kind == 'car' %}
+      {% set identity = c.car_id if car else c.customer_id %}
+      {% set link = url_for('manage',kind=kind,record_id=identity) %}
+      <button type="button" class="sub" onclick="document.getElementById('edit-{{ identity }}').showModal()">Edit</button>
+      <dialog id="edit-{{ identity }}" class="{{ 'edit-car' if car }}">
+        <h2>Edit {{ kind }} {{ c.reg_no if car }}</h2>
+        <form method="post" action="{{ link }}" enctype="multipart/form-data">
+          {{ token() }}
+          {% if car %}
+          <label>Model<input required name="model" value="{{ c.model }}"></label>
+          <label>Registration<input required name="reg_no" value="{{ c.reg_no }}"></label>
+          <label>Year<input required name="year" type="number" min="1900" max="2099" value="{{ c.year }}"></label>
+          <label>Category<select name="category_id">{% for cat in categories %}
+            <option value="{{ cat.category_id }}" {{ 'selected' if cat.category_id == c.category_id }}>{{ cat.category_name }}</option>
+          {% endfor %}</select></label>
+          <label class="wide">Replace photo<input type="file" name="photo" accept="image/jpeg,image/png,image/webp"></label>
+          {% if c.has_photo %}<label><input type="checkbox" name="clear_photo"> Remove photo</label>{% endif %}
+          {% else %}
+          {% for key,label in [('name','Name'),('phone','Phone'),('cnic','CNIC'),('license_no','Driving licence')] %}
+          <label>{{ label }}<input required name="{{ key }}" {% if key == 'cnic' %}type="text" inputmode="numeric" minlength="13" maxlength="13" pattern="[0-9]{13}" title="Enter 13 digits without dashes" placeholder="0000000000000" oninput="this.value=this.value.replace(/[^0-9]/g, '')" value="{{ c[key]|replace('-', '')|trim }}"{% else %}{% if key == 'phone' %}type="tel" maxlength="13" placeholder="03XXXXXXXXX"{% endif %} value="{{ (c[key]|mobile or c[key]) if key=='phone' else c[key] }}"{% endif %}></label>
+          {% endfor %}
+          {% endif %}
+          <div class="row"><button type="button" class="sub" onclick="this.closest('dialog').close()">Cancel</button>
+          <button name="action" value="edit">Save changes</button></div>
+        </form>
+        {% if g.admin %}<form method="post" action="{{ link }}" onsubmit="return confirm('Permanently delete this {{ kind }}?')">
+          {{ token() }}<button class="danger" name="action" value="delete">Delete {{ kind }}</button>
+        </form>{% endif %}
+      </dialog>
+    {% endmacro %}
+    {% macro dates() %}
+      <label>From<input type="date" name="start" value="{{ request.args.get('start','') }}"></label>
+      <label>To<input type="date" name="end" value="{{ request.args.get('end','') }}"></label>
+      <button>Filter</button><button class="sub" name="export" value="csv">Export CSV</button>
+      <a href="{{ request.path }}">Clear</a>
+    {% endmacro %}
+    <main>
+      {% if request.endpoint != "login" %}
+      {% for category_name,message in get_flashed_messages(with_categories=true) %}
+      <p class="notice {{ category_name }}" role="{{ 'alert' if category_name=='error' else 'status' }}">{{ message }}</p>
+      {% endfor %}{% endif %} {% macro car_picture() %}
+      <svg viewBox="0 0 420 145" aria-hidden="true">
+        <circle cx="273" cy="75" r="70" fill="#fcba67" />
+        <ellipse cx="212" cy="131" rx="201" ry="7" fill="#102441" />
+        <path
+          fill="#61e3c2"
+          d="M25 110L31 72L87 61Q128 26 160 25H226Q249 26 312 66L376 78Q398 83 398 116L382 121H36Z"
+        />
+        <path
+          fill="#183458"
+          d="M109 61Q139 33 161 33H184V62ZM194 33H225Q243 33 293 65L194 62Z"
+        />
+        <path stroke="#2cb797" stroke-width="6" d="M29 108H397" />
+        <path stroke="white" stroke-width="7" d="M351 84L389 91" />
+        <path stroke="coral" stroke-width="8" d="M32 80H58" />
+        {% for x in [95,323] %}
+        <circle cx="{{ x }}" cy="111" r="28" fill="#101e35" />
+        <circle
+          cx="{{ x }}"
+          cy="111"
+          r="14"
+          fill="#c5d8ea"
+          stroke="#425579"
+          stroke-width="5"
+        />
+        {% endfor %}
+      </svg>
+      {% endmacro %} {% if request.endpoint == 'login' %}
+
+      <section class="login">
+        <div class="hero">
+          <div class="logo">Drive<span>Easy</span></div>
+          <h1>Car rental<br />management</h1>
+          {{ car_picture() }}
+        </div>
+        <form method="post" id="loginForm">
+          {{ token() }}
+          <small>DriveEasy · Staff access</small>
+          <h2>Sign in</h2>
+          {% for message in get_flashed_messages() %}
+            {% if message in ['Wrong username or password', 'Incorrect username or password.'] %}
+            <div class="login-error" role="alert">Incorrect username or password.</div>
+            {% else %}
+            <div role="status">{{ message }}</div>
+            {% endif %}
+          {% endfor %}
+          <label>Username
+            <input name="username" autocomplete="username" autofocus required
+                   value="{{ request.form.get('username','') }}" placeholder="Enter your username">
+          </label>
+          <div>
+            <label for="loginPassword">Password</label>
+            <div class="password-box">
+              <input id="loginPassword" type="password" name="password" required
+                     autocomplete="current-password" placeholder="Enter your password">
+              <button type="button" id="togglePassword" aria-controls="loginPassword" aria-label="Show password">Show</button>
+            </div>
+          </div>
+          <div class="login-help">Forgot password? Contact your admin.</div>
+          <button type="submit" id="loginButton">Sign in →</button>
+        </form>
+        <script>
+          (() => {
+            const form = document.getElementById('loginForm');
+            const password = document.getElementById('loginPassword');
+            const toggle = document.getElementById('togglePassword');
+            const submit = document.getElementById('loginButton');
+            function showPassword(visible) {
+              password.type = visible ? 'text' : 'password';
+              toggle.textContent = visible ? 'Hide' : 'Show';
+              toggle.setAttribute('aria-label', toggle.textContent + ' password');
+            }
+            toggle.addEventListener('click', () => showPassword(password.type === 'password'));
+            form.addEventListener('submit', event => {
+              if (submit.disabled) return event.preventDefault();
+              showPassword(false);
+              submit.disabled = true;
+              submit.textContent = 'Signing in…';
+              form.setAttribute('aria-busy', 'true');
+            });
+            window.addEventListener('pageshow', () => {
+              showPassword(false);
+              submit.disabled = false;
+              submit.textContent = 'Sign in →';
+              form.removeAttribute('aria-busy');
+            });
+          })();
+        </script>
+      </section>
+      {% elif request.endpoint == 'dashboard' %}
+
+      <section class="hero banner">
+        <div>
+          <small>{{ today.strftime('%A, %d %B %Y') }}</small>
+          <h1>Welcome, {{ session.name }}</h1>
+          <a class="button" href="/rentals">+ New rental</a>
+        </div>
+        {{ car_picture() }}
+      </section>
+      <div class="stats">
+        {% for title,value,page in [('Available
+        cars',stats.available,'cars'),('Active
+        rentals',stats.active,'rentals'),('Overdue',stats.overdue,'rentals'),('Total
+        revenue','Rs {:,}'.format(stats.revenue),'payments')] %}
+        <a href="/{{ page }}">{{ title }}<strong>{{ value }}</strong></a>
+        {% endfor %}
+      </div>
+      <div class="charts">
+        <section>
+          <div class="row"><h2>Car availability</h2><b>{{ fleet_size }} in fleet</b></div>
+          {% if fleet_size %}
+          <div class="distribution">
+            <div class="fleet-pie" aria-hidden="true"
+                 data-free="{{ 100 * stats.available / fleet_size }}"
+                 data-used="{{ 100 * (stats.available + rented) / fleet_size }}"></div>
+            <script>
+              (() => {
+                const pie = document.querySelector('.fleet-pie');
+                pie.style.setProperty('--free', pie.dataset.free + '%');
+                pie.style.setProperty('--used', pie.dataset.used + '%');
+              })();
+            </script>
+            <div class="legend">
+              {% for label,n in [('Available',stats.available),('Rented',rented),('Maintenance',service|length)] %}
+              <div class="row"><i class="key-{{ loop.index }}"></i>{{ label }}<b>{{ n }} · {{ '%g'|format((100*n/fleet_size)|round(1)) }}%</b></div>
+              {% endfor %}
+            </div>
+          </div>
+          {% else %}No cars in the fleet. <a href="/cars">View cars →</a>{% endif %}
+        </section>
+        <section>
+          <div class="row"><h2>Cars under maintenance ({{ service|length }})</h2>
+          <a href="/cars">View fleet →</a></div>
+          <div class="service-list">
+          {% for car in service %}
+            <div class="line"><b>{{ car.model }}</b>
+            <a href="{{ url_for('cars', search=car.reg_no) }}">{{ car.reg_no }} →</a></div>
+          {% else %}<p>No cars are currently under maintenance.</p>{% endfor %}
+          </div>
+        </section>
+      </div>
+      <div class="charts">
+        <section>
+          <h2>Most rented cars</h2>
+          {% for car in popular %}
+          <div class="row">{{ car.model }} <b>{{ car.times }}</b></div>
+          <progress
+            aria-label="{{ car.model }}"
+            value="{{ car.times }}"
+            max="{{ popular[0].times }}"
+          ></progress>
+          {% else %}Start a rental to see the most popular cars.{% endfor %}
+        </section>
+        <section>
+          <div class="row"><h2>Revenue</h2>
+          <select aria-label="Revenue period" onchange="document.getElementById('months').hidden=this.value!='Monthly';document.getElementById('years').hidden=this.value!='Yearly'">
+            <option>Monthly</option><option>Yearly</option>
+          </select></div>
+          <div id="years" hidden>
+          {% for m in yearly %}
+            <div class="row">{{ m.year }} <b>Rs {{ '{:,}'.format(m.total) }}</b></div>
+            <progress aria-label="{{ m.year }}" value="{{ m.total }}" max="{{ yearly|map(attribute='total')|max }}"></progress>
+          {% else %}Return a car to record your first payment.{% endfor %}
+          </div>
+          <div id="months">
+          {% for m in monthly %}
+          <div class="row">
+            {{ m.month }} <b>Rs {{ '{:,}'.format(m.total) }}</b>
+          </div>
+          <progress
+            aria-label="{{ m.month }}"
+            value="{{ m.total }}"
+            max="{{ monthly|map(attribute='total')|max }}"
+          ></progress>
+          {% else %}Return a car to record your first payment.{% endfor %}
+          </div>
+        </section>
+      </div>
+      <section>
+        <div class="row">
+          <h2>Upcoming and overdue returns</h2>
+          <a href="/rentals">All rentals →</a>
+        </div>
+        {% for r in recent %}
+        <div class="line">
+          {{ r.model }} · {{ r.reg_no }} — {{ r.customer }}
+          <span class="{{ 'late' if r.due_date < today }}"
+            >Due {{ r.due_date }}</span
+          >
+        </div>
+        {% else %}No cars are currently rented.{% endfor %}
+      </section>
+      {% elif request.endpoint == 'cars' %}
+
+      <div class="row"><h1>Cars</h1>
+        {% if g.admin %}<button onclick="document.getElementById('add-car').showModal()">+ Add cars</button>{% endif %}
+      </div>
+      <div class="stats fleet-counts">
+        {% for title,value,filter in [('Total',inventory.total,''),('Available',inventory.available,'Available'),('Rented',inventory.rented,'Rented'),('In maintenance',inventory.service,'Maintenance')] %}
+        <a href="{{ url_for('cars', status=filter) }}">{{ title }}<strong>{{ value }}</strong></a>
+        {% endfor %}
+      </div>
+      {% if g.admin %}
+      <dialog id="add-car" aria-label="Add cars">
+        <h2>Add cars</h2>
+        <form method="post" enctype="multipart/form-data">
+          {{ token() }}
+          <label>Model<input name="model" placeholder="Honda Accord" required></label>
+          <label>Year<input name="year" type="number" min="1900" max="2099" placeholder="2024" required></label>
+          <label class="wide">Registrations · one per car, comma-separated
+            <input name="reg_no" placeholder="BWP-505, BWP-506" required></label>
+          <label class="wide">Category<select name="category_id" required>
+            <option value="">Select category</option>
+            {% for c in categories %}<option value="{{ c.category_id }}">{{ c.category_name }} · Rs {{ c.daily_rate }}/day</option>{% endfor %}
+          </select></label>
+          <label class="wide">Photo for these cars (optional)<input type="file" name="photo" accept="image/jpeg,image/png,image/webp"></label>
+          <div class="row wide"><button type="button" class="sub" onclick="this.closest('dialog').close()">Cancel</button><button>Add to fleet</button></div>
+        </form>
+      </dialog>
+      {% endif %}
+      <section id="fleet">
+        <form class="filters" id="filterCars">
+          <label>Search<input type="search" name="search" placeholder="Model or registration" value="{{ search }}"></label>
+          <label>Status<select name="status">
+            <option value="">All statuses</option>
+            {% for item in ['Available','Rented','Maintenance','Removed'] %}<option {{ 'selected' if item==state }}>{{ item }}</option>{% endfor %}
+          </select></label>
+          <label>Category<select name="category">
+            <option value="">All categories</option>
+            {% for cat in categories %}<option value="{{ cat.category_id }}" {{ 'selected' if category==cat.category_id|string }}>{{ cat.category_name }}</option>{% endfor %}
+          </select></label>
+          <button>Search</button><a href="/cars">Clear</a>
+        </form>
+        <p>{{ cars|length }} results · Removed cars are excluded from fleet totals.</p>
+        {% if g.admin %}<p class="help"><b>Remove</b> keeps the record for later restoration. <b>Edit → Delete car</b> permanently deletes an unused record. Rental history is protected.</p>{% endif %}
+        <table>
+          <tr><th>Vehicle</th><th>Registration</th><th>Category</th><th>Daily rate</th><th>Status</th>{% if g.admin %}<th>Actions</th>{% endif %}</tr>
+          {% for c in cars %}
+          <tr id="car-{{ c.car_id }}">
+            <td><div class="vehicle">
+              {% if c.has_photo or c.example %}
+              <img width="90" height="56" loading="lazy" alt="{{ c.model }}" src="{{ url_for('car_photo',car_id=c.car_id) if c.has_photo else url_for('static',filename=c.example) }}">
+              {% else %}<div class="no-photo">No photo</div>{% endif %}
+              <div><b>{{ c.model }}</b><br>{{ c.year }}{% if c.example and not c.has_photo %} · Sample{% endif %}</div>
+            </div></td>
+            <td>{{ c.reg_no }}</td><td>{{ c.category_name }}</td><td>Rs {{ '{:,}'.format(c.daily_rate) }}</td>
+            <td><span class="{{ 'late' if c.state in ['Maintenance','Removed'] else 'busy' if c.state=='Rented' }}">{{ c.state }}</span>
+              {% if c.state!='Available' %}<br><small>Not Available</small>{% endif %}</td>
+            {% if g.admin %}<td>
+            {% if c.status=='Available' %}
+              <div class="actions">
+                <form method="post" action="{{ url_for('change_fleet',car_id=c.car_id) }}" data-plate="{{ c.reg_no }}">
+                  {{ token() }}
+                  {% if c.in_fleet %}<button class="sub" name="action" value="{{ 'ready' if c.maintenance else 'service' }}">{{ 'End service' if c.maintenance else 'Maintenance' }}</button>{% endif %}
+                  {% if not c.maintenance %}<button class="quiet" name="action" value="{{ 'remove' if c.in_fleet else 'restore' }}">{{ 'Remove' if c.in_fleet else 'Restore' }}</button>{% endif %}
+                </form>
+                {{ manage('car',c) }}
+              </div>
+            {% else %}Return first{% endif %}
+            </td>{% endif %}
+          </tr>
+          {% else %}<tr><td colspan="6">No cars match these filters.</td></tr>{% endfor %}
+        </table>
+        <p class="help">Sample photos illustrate the model. Year and trim may vary. <a href="/static/models/credits.txt" target="_blank">Photo credits</a></p>
+      </section>
+      {% elif request.endpoint == 'customers' %}
+
+      <h1>Customers</h1>
+      <section>
+        <h2>Add a customer</h2>
+        <form method="post" class="grid">
+          {{ token() }}
+          <label>Full name<input name="name" required /></label>
+          <label>Phone<input name="phone" type="tel" maxlength="13" placeholder="03XXXXXXXXX" required /></label>
+          <label
+            >CNIC<input name="cnic" type="text" inputmode="numeric" minlength="13" maxlength="13" pattern="[0-9]{13}" title="Enter 13 digits without dashes" placeholder="0000000000000" oninput="this.value=this.value.replace(/[^0-9]/g, '')" required
+          /></label>
+          <label>Driving licence<input name="license_no" required /></label>
+          <button>+ Add customer</button>
+        </form>
+      </section>
+      <section>
+        <div class="row">
+          <h2>Directory ({{ customers|length }})</h2>
+          {{ finder('Name or phone') }}
+        </div>
+        <table>
+          <tr>
+            <th>Name</th>
+            <th>Phone</th>
+            <th>CNIC</th>
+            <th>Driving licence</th><th>Manage</th>
+          </tr>
+          {% for c in customers %}
+          <tr>
+            <td>{{ c.name }}</td>
+            <td>{{ (c.phone|mobile)[:4] }}-•••{{ (c.phone|mobile)[-4:] }}</td>
+            <td>•••••-••••{{ (c.cnic|replace('-',''))[-4:-1] }}-{{ (c.cnic or '')[-1:] }}</td>
+            <td>{{ c.license_no }}</td><td>{{ manage('customer',c) }}</td>
+          </tr>
+          {% else %}
+          <tr>
+            <td colspan="5">No customers found.</td>
+          </tr>
+          {% endfor %}
+        </table>
+      </section>
+      {% elif request.endpoint == 'rentals' %}
+
+      <h1>Rentals</h1>
+      <section>
+        <h2>New rental</h2>
+        {% if customers and cars %}
+        <form method="post" class="grid" id="booking">
+          {{ token() }}
+          <label
+            >Customer<select name="customer_id" required><option value="">Select customer</option>
+              {% for c in customers %}
+              <option value="{{ c.customer_id }}">
+                {{ c.name }} · {{ (c.phone|mobile)[:4] }}-•••{{ (c.phone|mobile)[-4:] }}
+              </option>
+              {% endfor %}
+            </select></label
+          >
+          <label
+            >Available car<select name="car_id" required><option value="">Select car</option>
+              {% for c in cars %}
+              <option data-rate="{{ c.daily_rate }}" value="{{ c.car_id }}">
+                {{ c.model }} · {{ c.reg_no }} · Rs {{ c.daily_rate }}/day
+              </option>
+              {% endfor %}
+            </select></label
+          >
+          <label
+            >Due date<input
+              type="date"
+              name="due_date"
+              min="{{ today }}"
+              required
+          /></label>
+          <output class="estimate" aria-live="polite">Choose a car and due date for an estimate.</output><button>Rent car</button>
+        </form>
+        {% elif not customers %}<a href="/customers">Add a customer first →</a>
+        {% else %}No cars available. Return a car below or
+        <a href="/cars">add a car</a>.{% endif %}
+      </section>
+      <section>
+        <div class="row">
+          <h2>Active rentals ({{ rentals|length }})</h2>
+          <a href="/history">View history →</a>
+        </div>
+        <p>
+          The bill uses actual days rented, with a minimum charge of one day. Late returns cost an additional Rs {{ fee }} per overdue day.
+        </p>
+        <table>
+          <tr>
+            <th>Car</th>
+            <th>Customer</th>
+            <th>Due date</th>
+            <th>Status</th>
+            <th>Bill today</th>
+            <th>Payment method</th>
+          </tr>
+          {% for r in rentals %}
+          <tr>
+            <td>{{ r.model }}<br />{{ r.reg_no }}</td>
+            <td>{{ r.customer }}</td>
+            <td>{{ r.due_date }}</td>
+            <td>
+              {% if r.due_date < current %}<span class="late">Overdue</span>{%
+              else %}<span>Active</span>{% endif %}
+            </td>
+            <td>
+              {% set days,fine,total = bill(r,current) %}
+              Rs {{ '{:,}'.format(total) }}
+              {% if fine %}<br><small>Includes Rs {{ fine }} late fee</small>{% endif %}
+            </td>
+            <td>
+              <form
+                class="search"
+                method="post"
+                action="{{ url_for('return_car', rental_id=r.rental_id) }}"
+              >
+                {{ token() }}
+                <select name="method" aria-label="Payment method">
+                  <option>Cash</option>
+                  <option>Card</option>
+                  <option>Bank transfer</option>
+                </select>
+                <button>Return car</button>
+              </form>
+            </td>
+          </tr>
+          {% else %}
+          <tr>
+            <td colspan="6">No active rentals.</td>
+          </tr>
+          {% endfor %}
+        </table>
+      </section>
+      {% elif request.endpoint == 'history' %}
+
+      <h1>Rental history</h1>
+      <section>
+        <div class="row">
+          <h2>Completed rentals ({{ rentals|length }})</h2>
+          <form class="filters"><label>Return date · search<input name="search" placeholder="Customer, car or plate" value="{{ search }}"></label>{{ dates() }}</form>
+        </div>
+        <p>
+          Total paid for these results
+          <b>Rs {{ '{:,}'.format(rentals|sum(attribute='amount')) }}</b>
+        </p>
+        <table>
+          <tr>
+            <th>Rental</th>
+            <th>Customer</th>
+            <th>Car</th>
+            <th>Start</th>
+            <th>Returned</th>
+            <th>Method</th>
+            <th>Bill</th>
+          </tr>
+          {% for r in rentals %}
+          <tr>
+            <td>#{{ r.rental_id }}</td>
+            <td>{{ r.customer }}</td>
+            <td>{{ r.model }} · {{ r.reg_no }}</td>
+            <td>{{ r.start_date }}</td>
+            <td>{{ r.return_date }}</td>
+            <td>{{ r.method }}</td>
+            <td>
+              <details>
+                <summary>Rs {{ '{:,}'.format(r.amount) }}</summary>
+                {{ [1,(r.return_date-r.start_date).days]|max }} day(s) × Rs {{
+                r.daily_rate }}<br />Booked by {{ r.staff }}<br />Due {{
+                r.due_date }}<br>Late fee Rs {{ r.late_fee }}
+              </details><a href="/invoice/{{ r.rental_id }}">Invoice PDF ↓</a>
+            </td>
+          </tr>
+          {% else %}
+          <tr>
+            <td colspan="7">
+              {{ 'No matching rentals.' if search else 'Return a car to see its
+              payment here.' }}
+            </td>
+          </tr>
+          {% endfor %}
+        </table>
+      </section>
+      {% elif request.endpoint == 'payments' %}
+      <h1>Payments</h1>
+      <section>
+        <div class="row">
+          <h2>Payment records ({{ payments|length }})</h2>
+          <form class="filters">
+            <label>Payment method<select name="method" aria-label="Payment method">
+              <option value="">All methods</option>
+              {% for option in ['Cash','Card','Bank transfer'] %} {% if option
+              == method %}
+              <option selected>{{ option }}</option>
+              {% else %}
+              <option>{{ option }}</option>
+              {% endif %} {% endfor %}
+            </select></label>{{ dates() }}
+          </form>
+        </div>
+        <p>
+          Total received for these results
+          <b>Rs {{ '{:,}'.format(payments|sum(attribute='amount')) }}</b>
+        </p>
+        <table>
+          <tr>
+            <th>Payment</th>
+            <th>Date</th>
+            <th>Rental</th>
+            <th>Customer</th>
+            <th>Car</th>
+            <th>Method</th>
+            <th>Amount</th>
+          </tr>
+          {% for p in payments %}
+          <tr>
+            <td>#{{ p.payment_id }}</td>
+            <td>{{ p.payment_date }}</td>
+            <td>#{{ p.rental_id }}</td>
+            <td>{{ p.name }}</td>
+            <td>{{ p.model }} · {{ p.reg_no }}</td>
+            <td><span>{{ p.method }}</span></td>
+            <td>Rs {{ '{:,}'.format(p.amount) }}<br><a href="/invoice/{{ p.rental_id }}">Invoice PDF ↓</a></td>
+          </tr>
+          {% else %}
+          <tr>
+            <td colspan="7">
+              {{ 'No payments match this method.' if method else 'Return a car
+              to record your first payment.' }}
+            </td>
+          </tr>
+          {% endfor %}
+        </table>
+      </section>
+
+      {% elif request.endpoint == 'password' %}
+      <h1>Change password</h1>
+      <section>
+        <form class="grid" method="post">
+          {{ token() }}
+          <label>Current password<input type="password" autocomplete="current-password" name="current" required></label>
+          <label>New password<input type="password" placeholder="At least 8 characters" name="new" autocomplete="new-password" minlength="8" required></label>
+          <label>Confirm new password<input type="password" autocomplete="new-password" name="confirm" minlength="8" required></label>
+          <button>Change password</button>
+        </form>
+      </section>
+      {% elif request.endpoint == 'staff' %}
+      <h1>Staff accounts</h1>
+      <section>
+        <h2>Create account</h2>
+        <form class="grid" method="post">
+          {{ token() }}
+          <label>Name<input required name="name"></label>
+          <label>Username<input required name="username"></label>
+          <label>Password<input required name="password" type="password" autocomplete="new-password" minlength="8" placeholder="At least 8 characters"></label>
+          <label>Role<select name="role"><option value="employee">Employee</option><option value="admin">Admin</option></select></label>
+          <button>Create account</button>
+        </form>
+      </section>
+      <section>
+        <h2>Permissions</h2>
+        <p>Only admins can manage staff, change fleet or pricing, and delete records.</p>
+        <table><tr><th>Name</th><th>Username</th><th>Role</th><th>Access</th></tr>
+        {% for person in staff %}
+        <tr><td>{{ person.name }}</td><td>{{ person.username }}{{ ' · Disabled' if not person.enabled }}</td><td>{{ 'Admin' if person.is_admin else 'Employee' }}</td>
+        <td>{% if person.employee_id == session.employee_id %}Your account{% else %}
+          <form method="post" onsubmit="return confirm('Change this account’s permissions?')">
+          {{ token() }}<input type="hidden" name="employee_id" value="{{ person.employee_id }}">
+          <input type="hidden" name="action" value="role">
+          <button name="role" value="{{ 'employee' if person.is_admin else 'admin' }}">Make {{ 'employee' if person.is_admin else 'admin' }}</button>
+          </form>
+          <form method="post" class="account-action" data-person="{{ person.username }}">
+            {{ token() }}<input type="hidden" name="employee_id" value="{{ person.employee_id }}">
+            <button class="{{ 'danger' if person.enabled else 'sub' }}" name="action" value="{{ 'disable' if person.enabled else 'enable' }}">{{ 'Disable' if person.enabled else 'Enable' }}</button>
+          </form>
+          <button class="sub" onclick="document.getElementById('reset-{{ person.employee_id }}').showModal()">Reset password</button>
+          <dialog id="reset-{{ person.employee_id }}"><h2>Reset password for {{ person.username }}</h2>
+            <form method="post">{{ token() }}<input type="hidden" name="employee_id" value="{{ person.employee_id }}">
+              <label>New password<input name="temporary" type="password" required minlength="8" autocomplete="new-password"></label>
+              <label>Confirm password<input name="confirmation" type="password" required minlength="8" autocomplete="new-password"></label>
+              <button name="action" value="reset">Reset and sign out user</button>
+              <button type="button" class="sub" onclick="this.closest('dialog').close()">Cancel</button>
+            </form>
+          </dialog>{% endif %}</td></tr>
+        {% endfor %}</table>
+      </section>
+      {% elif request.endpoint == 'categories' %}
+      <h1>Categories</h1>
+      <section>
+        <h2>Add a category</h2>
+        <form method="post" class="grid">
+          {{ token() }}
+          <label
+            >Category name<input
+              name="category_name"
+              placeholder="e.g. Luxury"
+              required
+          /></label>
+          <label
+            >Daily rate (Rs)<input
+              name="daily_rate"
+              type="number"
+              min="1"
+              max="1000000"
+              required
+          /></label>
+          <button>+ Add category</button>
+        </form>
+      </section>
+      <section>
+        <h2>Daily rates</h2>
+        <p>
+          Price changes apply to new rentals. Active rentals keep their original
+          rate.
+        </p>
+        <table>
+          <tr>
+            <th>Category</th>
+            <th>Cars</th>
+            <th>Current rate</th>
+            <th>New daily rate (Rs)</th>
+          </tr>
+          {% for c in categories %}
+          <tr>
+            <td>{{ c.category_name }}</td>
+            <td>{{ c.cars }}</td>
+            <td>Rs {{ '{:,}'.format(c.daily_rate) }}</td>
+            <td>
+              <form method="post" class="search change-rate" data-category="{{ c.category_name }}">
+                {{ token() }}
+                <input
+                  type="hidden"
+                  name="category_id"
+                  value="{{ c.category_id }}"
+                />
+                <input
+                  type="number"
+                  name="daily_rate"
+                  aria-label="Rate for {{ c.category_name }}"
+                  min="1"
+                  max="1000000"
+                  value="{{ c.daily_rate }}"
+                  required
+                />
+                <button>Save rate</button>
+              </form>
+            </td>
+          </tr>
+          {% endfor %}
+        </table>
+      </section>
+      {% endif %}
+    </main>
+  <script src="/static/drive.js"></script>
+  </body>
+</html>
